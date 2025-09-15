@@ -1,6 +1,10 @@
 import copy
 import functools
+import sys
 import os
+curPath = os.path.abspath(os.path.dirname(__file__))
+rootPath = os.path.split(curPath)[0]
+sys.path.append(rootPath)
 
 import blobfile as bf
 import torch as th
@@ -151,44 +155,71 @@ class TrainLoop:
             self.opt.load_state_dict(state_dict)
 
     def run_loop(self):
+         # 训练主循环：控制整个训练流程
         while (
+                # 循环终止条件：
+                # 1. 未设置 lr_anneal_steps（无限训练）
+                # 2. 或当前步数+恢复步数 < 总训练步数（正常训练终止条件）
                 not self.lr_anneal_steps
                 or self.step + self.resume_step < self.lr_anneal_steps
         ):
+            # 从数据生成器获取一个batch的数据 (SAR图像和光学图像) 和条件信息
             batch, cond = next(self.data)
+             # 执行单步训练（前向传播+损失计算+反向传播）
             self.run_step(batch, cond)
+             # 每隔 log_interval 步记录日志
             if self.step % self.log_interval == 0:
-                logger.dumpkvs()
+                logger.dumpkvs()  # 将日志缓冲区的内容输出
+            # 每隔 save_interval 步保存模型
             if self.step % self.save_interval == 0:
                 self.save()
+                # 测试模式特殊处理：
+                # 如果设置了DIFFUSION_TRAINING_TEST环境变量且步数>0，则提前结束
                 # Run for a finite amount of time in integration tests.
                 if os.environ.get("DIFFUSION_TRAINING_TEST", "") and self.step > 0:
                     return
-            self.step += 1
+            self.step += 1 # 步数计数器递增
+        # 训练结束后最终保存：
+        # 如果最后一次训练步数不是保存间隔的整数倍，则再保存一次 
         # Save the last checkpoint if it wasn't already saved.
         if (self.step - 1) % self.save_interval != 0:
             self.save()
 
     def run_step(self, batch, cond):
+        # 1. 执行前向传播和反向传播计算梯度，通过 microbatch 分块处理数据以节省显存
         self.forward_backward(batch, cond)
+
+        # 2. 执行优化步骤（参数更新）
         took_step = self.mp_trainer.optimize(self.opt)
+
+        # 3. 如果参数更新成功，更新EMA参数（指数移动平均）
         if took_step:
-            self._update_ema()
+            self._update_ema() # 保持模型参数的平滑版本
+        # 4. 学习率衰减（线性衰减策略）
         self._anneal_lr()
-        self.log_step()
+         # 5. 记录训练日志（步数、样本数等）
+        self.log_step()  # 将当前步数和样本数写入日志
 
     def forward_backward(self, batch, cond):
+        # 清空参数梯度缓存
         self.mp_trainer.zero_grad()
+
+         # 分块处理数据（microbatch）
         for i in range(0, batch.shape[0], self.microbatch):
+             # 获取当前微批次数据
             micro = batch[i: i + self.microbatch].to(dist_util.dev())
-            micro_cond = {
+            micro_cond = {# 条件信息同步处理
                 k: v[i: i + self.microbatch].to(dist_util.dev())
                 for k, v in cond.items()
             }
+             # 标记是否为最后一个批次
             last_batch = (i + self.microbatch) >= batch.shape[0]
+             # 采样时间步t和权重weights（用于扩散模型训练）
             t, weights = self.schedule_sampler.sample(micro.shape[0], dist_util.dev())
+            # 分割输入通道：前3通道为SAR图像，后3通道为光学图像
             micro_sar, micro_opt = th.split(micro, 3, dim=1)
 
+            # 构建损失计算函数（固定部分参数）
             compute_losses = functools.partial(
                 self.diffusion.training_losses,
                 self.ddp_model,
@@ -198,21 +229,28 @@ class TrainLoop:
                 model_kwargs=micro_cond,
             )
 
-            if last_batch or not self.use_ddp:
-                losses = compute_losses()
+            # 分布式训练处理策略
+            if last_batch or not self.use_ddp:  # 最后一个批次或单卡训练
+                losses = compute_losses()       # 直接计算损失
             else:
-                with self.ddp_model.no_sync():
-                    losses = compute_losses()
+                with self.ddp_model.no_sync():  # 非最后一个批次且使用DDP
+                    losses = compute_losses()   # 禁用梯度同步以提高效率
 
+            # 如果使用损失感知采样器，更新采样权重
             if isinstance(self.schedule_sampler, LossAwareSampler):
                 self.schedule_sampler.update_with_local_losses(
-                    t, losses["loss"].detach()
+                    t, losses["loss"].detach()  # 使用detach避免梯度计算
                 )
 
+            # 计算加权平均损失
             loss = (losses["loss"] * weights).mean()
+
+            # 记录损失日志（按时间步分位数）
             log_loss_dict(
                 self.diffusion, t, {k: v * weights for k, v in losses.items()}
             )
+
+            # 反向传播计算梯度
             self.mp_trainer.backward(loss)
 
     def _update_ema(self):

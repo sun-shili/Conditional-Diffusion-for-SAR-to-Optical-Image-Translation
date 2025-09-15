@@ -3,7 +3,11 @@ Train a diffusion model on images.
 """
 
 import argparse
-
+import sys
+import os
+curPath = os.path.abspath(os.path.dirname(__file__))
+rootPath = os.path.split(curPath)[0]
+sys.path.append(rootPath)
 from guided_diffusion import dist_util, logger
 from guided_diffusion.image_datasets import load_data
 from guided_diffusion.resample import create_named_schedule_sampler
@@ -31,6 +35,7 @@ def main():
     schedule_sampler = create_named_schedule_sampler(args.schedule_sampler, diffusion)
 
     logger.log("creating data loader...")
+    print("begin load data")
     data = load_data(
         data_dir_sar=args.data_dir_sar,
         data_dir_opt=args.data_dir_opt,

@@ -1,0 +1,27 @@
+{
+
+    "version": "0.2.0",
+    "configurations": [
+
+        {
+            "name": "Python Debugger: Current File",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}",
+            "console": "integratedTerminal",
+            "env": { "MPIEXEC_PREFLAG_BEFORE": "mpiexec -n 1" }, 
+            "args": ["--data_dir_sar","/home/sunshili/datasets/sar/SEN12/train/sen1/agri",
+            "--data_dir_opt","/home/sunshili/datasets/sar/SEN12/train/sen2/agri",
+            "--image_size","256",
+            "--num_channels","128",
+            "--num_res_blocks","3",
+            "--learn_sigma", "False",
+            "--diffusion_steps","1000",
+            "--noise_schedule","linear",
+            "--lr","1e-4",
+            "--batch_size","4"
+
+        ]
+        }
+    ]
+}

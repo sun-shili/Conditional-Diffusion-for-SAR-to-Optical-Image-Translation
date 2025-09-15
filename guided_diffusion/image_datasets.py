@@ -3,6 +3,14 @@ import pandas as pd
 import blobfile as bf
 import math
 import numpy as np
+
+import sys
+import os
+curPath = os.path.abspath(os.path.dirname(__file__))
+rootPath = os.path.split(curPath)[0]
+sys.path.append(rootPath)
+
+
 from PIL import Image
 from mpi4py import MPI
 from torch.utils.data import DataLoader, Dataset
@@ -44,10 +52,11 @@ def load_data(
 
     all_files_sar = _list_image_files_recursively(data_dir_sar)
     all_files_opt = _list_image_files_recursively(data_dir_opt)
+    print("load data files from data_dir_sar and data_dir_opt")
     classes = None
-    #
-    all_files_sar.sort(key=lambda x: int(x[len(data_dir_sar) + 1:].split('.')[0]))
-    all_files_opt.sort(key=lambda x: int(x[len(data_dir_opt) + 1:].split('.')[0]))
+    # sen数据集顺序已经排好，由于图片名带有字母，这里会报错
+    # all_files_sar.sort(key=lambda x: int(x[len(data_dir_sar) + 1:].split('.')[0]))
+    # all_files_opt.sort(key=lambda x: int(x[len(data_dir_opt) + 1:].split('.')[0]))
 
     if class_cond:
         # Assume classes are the first part of the filename,
